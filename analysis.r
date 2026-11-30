@@ -161,23 +161,18 @@ rm(appetite, baseline)
 ## update LD50 -----------------------------------------------------------------
 # using published data on this model https://doi.org/10.1016/j.xcrm.2025.102263
 
-# load LD50 and make dose linear by taking log10
-df$LD50 <- df$LD50 %>%
-           mutate(Actual=log10(Actual),
-                  Target=log10(Target))
-
 # using target dose
 drc::drm(Succumbed/Total ~ Target, weights=Total, data=df$LD50, 
          fct=drc::LL.2(names=c("Slope", "LD50")), 
-         type="binomial", logDose=10) %>%
-  drc::ED(c(10, 50, 90), display=FALSE) %>%
+         type="binomial") %>%
+  drc::ED(c(10, 50, 90), interval="delta", display=FALSE) %>%
   round(digits=1)
 
 # using back-titer dose
 drc::drm(Succumbed/Total ~ Actual, weights=Total, data=df$LD50, 
          fct=drc::LL.2(names=c("Slope", "LD50")), 
-         type="binomial", logDose=10) %>%
-  drc::ED(c(10, 50, 90), display=FALSE) %>%
+         type="binomial") %>%
+  drc::ED(c(10, 50, 90), interval="delta", display=FALSE) %>%
   round(digits=1)
 
 ## viremia ---------------------------------------------------------------------

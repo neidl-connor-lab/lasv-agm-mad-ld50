@@ -308,12 +308,31 @@ sup1$B <- df$virology.tissues %>%
                        outlier.size=0.5) +
           scale_fill_manual(NULL, values=cols.grp) +
           scale_color_manual(NULL, values=cols.grp) +
-          scale_y_continuous("N GEq/mL", breaks=c(1e4, 1e8, 1e12, 1e16),
+          scale_y_continuous("N GEq/g", breaks=c(1e4, 1e8, 1e12, 1e16),
                              labels=c("<LoD", "1e+08", "1e+12", "1e+16"),
                              trans="log10", expand=expansion(c(0.1, 0.2))) +
           labs(x=NULL, title="LASV RNA in tissues") +
-          theme(axis.text.x=element_text(angle=60, hjust=1),
-                legend.position="bottom")
+          theme(axis.text.x=element_text(angle=60, hjust=1))
+
+sup1$C <- df$virology.tissues %>%
+          select(-`GEq/g`) %>%
+          na.omit() %>%
+          select(Tissue) %>%
+          distinct() %>%
+          left_join(df$virology.tissues, by=colnames(.)) %>%
+          mutate(`PFU/g`=if_else(`PFU/g` < 250, 249, `PFU/g`)) %>% # add LOD
+          filter(Tissue != "Aqueous humor") %>%
+          left_join(df$animals, by="NHP") %>%
+          ggplot(aes(Tissue, `PFU/g`)) +
+          geom_boxplot(aes(fill=Group, col=Group), alpha=0.5, na.rm=TRUE,
+                       outlier.size=0.5) +
+          scale_fill_manual(NULL, values=cols.grp) +
+          scale_color_manual(NULL, values=cols.grp) +
+          scale_y_continuous("LASV PFU/g", breaks=c(249, 1e4, 1e6, 1e8),
+                             labels=c("<LoD", "1e+04", "1e+06", "1e+08"),
+                             trans="log10", expand=expansion(c(0.1, 0.2))) +
+          labs(x=NULL, title="Infectious LASV in tissues") +
+          theme(axis.text.x=element_text(angle=60, hjust=1))
 
 ## clinical pathology ----------------------------------------------------------
 # format clinical chemistry
@@ -775,9 +794,9 @@ ggsave("analysis/figure4.pdf", units="in", width=7.5, height=8)
 rm(r1, r2, r3, fig4)
 
 # supplemental 1
-cowplot::plot_grid(plotlist=sup1[LETTERS[1:2]], labels=LETTERS[1:2], ncol=1,
-                   rel_heights=c(3, 4))
-ggsave("analysis/supplemental1.pdf", units="in", width=7.5, height=7)
+cowplot::plot_grid(plotlist=sup1[LETTERS[1:3]], labels=LETTERS[1:3], ncol=1,
+                   rel_heights=c(2, 3, 3))
+ggsave("analysis/supplemental1.pdf", units="in", width=7.5, height=9)
 rm(sup1)
 
 ## fin -------------------------------------------------------------------------

@@ -1,11 +1,11 @@
 #!/usr/bin/env Rscript
 # =============================================================================
-# LASV NanoString / LEGENDplex figures -- Figures 4, 5, S1 and S2
+# LASV NanoString / LEGENDplex figures -- Figures 5, 6, S1 and S2
 #
 #   Rscript make_all_panels.R [data-directory]
 #
 # Self-contained: shared setup and helpers first, then one section per figure.
-# Needs data.xlsx and the ipa/ directory (Figure 4F) in the data directory.
+# Needs data.xlsx and the ipa/ directory (Figure 5F) in the data directory.
 #
 # Everything is written into analysis/:
 # Data comes from a single workbook with sheets:
@@ -14,8 +14,8 @@
 #   nanostring.thresholded    transcriptomics counts
 #   legendplex.samplesheet    proteomics metadata
 #   legendplex.concentrations proteomics concentrations
-#   virology.blood            blood viral load by DPI (Figure 4B)
-# IPA results for Figure 4F are read from the ipa/ directory.
+#   virology.blood            blood viral load by DPI (Figure 5B)
+# IPA results for Figure 5F are read from the ipa/ directory.
 # =============================================================================
 
 
@@ -23,9 +23,17 @@
 DATA.XLSX    <- "data.xlsx"
 ANALYSIS.DIR <- "analysis"
 FIG.DIR      <- "analysis"   # figures and panels/ sit beside the DE tables
-IPA.DIR      <- "ipa"       # IPA exports used by Figure 4F
-BASE.SIZE    <- 9       # font size for journal-scale panels
-TAG.SIZE     <- 13      # panel letter size
+IPA.DIR      <- "ipa"       # IPA exports used by Figure 5F
+# Conventions follow the lab's clinical script (theme_pubr: plain text,
+# plain left-aligned titles at 1.2x, legend/strip text at 0.8x, grey boxed
+# facet strips; cowplot-style 14 pt bold panel letters), but at a 9 pt base
+# instead of theme_pubr's 12 pt so multi-panel figures are not cramped.
+BASE.SIZE    <- 9       # theme_pubr default is 12
+TAG.SIZE     <- 14      # cowplot::plot_grid label_size default
+.mm.per.pt   <- 25.4 / 72.27
+LABEL.SIZE   <- 0.8 * BASE.SIZE * .mm.per.pt   # gene labels = legend text size
+PVAL.SIZE    <- BASE.SIZE * .mm.per.pt         # p-value annotations = body text
+KEY.HEIGHT   <- grid::unit(3.5, "mm")          # legend row height
 FONT.FAMILY  <- "Arial"
 
 # Data directory resolution order:
@@ -113,15 +121,29 @@ if (requireNamespace("systemfonts", quietly = TRUE)) {
   }
 }
 message("Font family: ", FONT.FAMILY)
+if (FONT.FAMILY != "Arial")
+  warning("Arial is not installed, so the figures use '", FONT.FAMILY, "'. ",
+          "Put arial.ttf/arialbd.ttf/ariali.ttf/arialbi.ttf in ~/.fonts and ",
+          "run `fc-cache -f ~/.fonts`.", call. = FALSE)
 
+# House theme: ggpubr::theme_pubr, legend on the right, no legend background.
 theme_set(ggpubr::theme_pubr(base_size = BASE.SIZE, base_family = FONT.FAMILY) +
-            theme(legend.position  = "right",
-                  strip.background = element_blank(),
+            theme(legend.position   = "right",
+                  legend.background = element_blank(),
                   text     = element_text(family = FONT.FAMILY),
                   plot.tag = element_text(size = TAG.SIZE, face = "bold",
                                           family = FONT.FAMILY)))
+# Every text-drawing geom gets the family explicitly; otherwise they fall
+# back to the device's "sans" (Liberation/Nimbus) and Arial does not stick.
+# ggplotify redraws base graphics (panel 4F) on a pdf() device, which needs
+# the family in its font database; Arial shares Helvetica's metrics.
+if (!FONT.FAMILY %in% names(grDevices::pdfFonts()))
+  do.call(grDevices::pdfFonts,
+          setNames(list(grDevices::pdfFonts()$Helvetica), FONT.FAMILY))
 update_geom_defaults("text",  list(family = FONT.FAMILY))
 update_geom_defaults("label", list(family = FONT.FAMILY))
+update_geom_defaults(ggrepel::GeomTextRepel,  list(family = FONT.FAMILY))
+update_geom_defaults(ggrepel::GeomLabelRepel, list(family = FONT.FAMILY))
 
 
 ## ---- constants --------------------------------------------------------------
@@ -133,7 +155,34 @@ cols.stage <- c(Baseline  = "#bcbcbc",
 cols.reg       <- c(Up = "#e41a1c", Down = "#377eb8")
 shapes.group   <- c("Fast" = 23, "Slow" = 22, "Non-responder" = 21)
 shapes.outcome <- c("Survived" = 21, "Succumbed" = 24)
-cols.outcome   <- c("Survived" = "#2c7fb8", "Succumbed" = "#c9314e")
+cols.outcome   <- c("Survived" = "black", "Succumbed" = "#e41a1c")
+
+# Per-animal (NHP) shapes and colours: Figure 5B and Figure 6D/E.
+# Su = succumbed (red), Sym = symptomatic survivor (black),
+# Asym = asymptomatic survivor (dark grey).
+shpe.nhp <- c("Su-1"   = 3,  "Su-2"   = 4,  "Su-3"   = 8,  "Su-4"   = 15,
+              "Sym-1"  = 3,  "Sym-2"  = 4,  "Sym-3"  = 8,
+              "Asym-1" = 3,  "Asym-2" = 4,  "Asym-3" = 8,  "Asym-4" = 15,
+              "Asym-5" = 16)
+cols.nhp <- c("Su-1"   = "#e41a1c", "Su-2"   = "#e41a1c",
+              "Su-3"   = "#e41a1c", "Su-4"   = "#e41a1c",
+              "Sym-1"  = "black",   "Sym-2"  = "black",   "Sym-3"  = "black",
+              "Asym-1" = "darkgrey", "Asym-2" = "darkgrey",
+              "Asym-3" = "darkgrey", "Asym-4" = "darkgrey",
+              "Asym-5" = "darkgrey")
+
+# Matching colour + shape scales, limited to the animals actually plotted
+# (keeps the legend in the order above). Animals missing from the palette
+# are an error rather than a silent grey point.
+nhp.scales <- function(ids, name = "NHP") {
+  ids <- unique(as.character(ids))
+  bad <- setdiff(ids, names(cols.nhp))
+  if (length(bad))
+    stop("No NHP colour/shape for: ", paste(bad, collapse = ", "), call. = FALSE)
+  br <- names(cols.nhp)[names(cols.nhp) %in% ids]
+  list(scale_colour_manual(name = name, values = cols.nhp, breaks = br),
+       scale_shape_manual(name = name, values = shpe.nhp, breaks = br))
+}
 
 # Day palette, shared by every PCA. Baseline is white
 cols.day <- c("#FFC145",   # 3-4   gold
@@ -145,7 +194,8 @@ cols.day <- c("#FFC145",   # 3-4   gold
               "#10162F")   # 35    near-black navy
 # Bin edges (left-closed): 0 | 3,4 | 7 | 10 | 14,15,17 | 21 | 28 | 35
 day.edges    <- c(1.5, 5.5, 8.5, 12, 18.5, 24.5, 31.5)
-breaks.dates <- c(0, 7, 14, 21, 28, 35)
+breaks.dates <- c(0, 4, 7, 10, 14, 21, 28, 35)   # reference script's ticks
+breaks.weeks <- c(0, 7, 14, 21, 28, 35)           # for panels too narrow for those
 
 # Responder groups (IDs as in the 'animals' sheet)
 fast.animals <- c("Sym-1", "Sym-3", "Su-4")
@@ -361,22 +411,18 @@ pca.panel <- function(scores, pcs, shape.var, shape.values, day.var = "DPI") {
                      shape = .data[[shape.var]])) +
     geom_hline(yintercept = 0, linetype = 3, col = "lightgrey") +
     geom_vline(xintercept = 0, linetype = 3, col = "lightgrey") +
-    geom_point(size = 2.6, colour = "grey20", stroke = 0.4) +
+    geom_point(size = 2.6, colour = "black") +
     scale_shape_manual(values = shape.values) +
     scale_fill_manual(values = pal, drop = FALSE) +
     labs(x = pcs[1], y = pcs[2], shape = NULL, fill = "DPI") +
     guides(fill  = guide_legend(order = 1, ncol = 1,
                                 override.aes = list(shape = 21, size = 2.6,
-                                                    colour = "grey20",
-                                                    stroke = 0.4)),
+                                                    colour = "black")),
            shape = guide_legend(order = 2, override.aes =
-                                  list(fill = "grey70", size = 2.6))) +
-    theme(legend.position   = "right",
-          legend.title      = element_text(size = BASE.SIZE - 1),
-          legend.text       = element_text(size = BASE.SIZE - 1),
-          legend.key.height = unit(3.4, "mm"),
-          legend.margin     = margin(0, 0, 0, 0),
-          legend.spacing.y  = unit(1.5, "mm"))
+                                  list(fill = "darkgrey", size = 2.6))) +
+    theme(legend.margin = margin(0, 0, 0, 0),
+          legend.key.height = KEY.HEIGHT,
+          legend.spacing.y  = unit(2, "mm"))
 }
 
 volcano.plot <- function(res, facet = TRUE, n.up = 8, n.down = 0,
@@ -400,7 +446,7 @@ volcano.plot <- function(res, facet = TRUE, n.up = 8, n.down = 0,
     scale_color_manual(values = cols.reg, na.value = "lightgrey") +
     scale_size_manual(values = c(Up = 1, Down = 1), na.value = 0.5) +
     ggrepel::geom_text_repel(data = topgenes, aes(label = Gene),
-                             size = 2, fontface = "bold", force = 50,
+                             size = LABEL.SIZE, force = 50,
                              nudge_y = 1, min.segment.length = 2,
                              max.overlaps = Inf) +
     scale_x_continuous(limits = xlim, breaks = xbreaks) +
@@ -421,12 +467,16 @@ volcano.plot <- function(res, facet = TRUE, n.up = 8, n.down = 0,
 }
 
 # Shared panel styling
-tagged <- function(p, lab = NULL, title.hjust = 0.5) {
+# Panel letters as cowplot::plot_grid(labels = "AUTO") draws them (14 pt bold,
+# top-left); titles stay theme_pubr's plain, left-aligned default.
+tagged <- function(p, lab = NULL) {
+  # family set explicitly: some panels (e.g. ggplotify's) carry their own theme
   p <- p + theme(plot.tag = element_text(size = TAG.SIZE, face = "bold",
-                                         hjust = 0, vjust = 1),
+                                         hjust = 0, vjust = 1,
+                                         family = FONT.FAMILY),
                  plot.tag.position = c(0, 1),
-                 plot.title = element_text(size = BASE.SIZE, face = "bold",
-                                           hjust = title.hjust),
+                 plot.title = element_text(size = rel(1.2), face = "plain",
+                                           hjust = 0, family = FONT.FAMILY),
                  plot.margin = margin(6, 6, 4, 6))
   if (!is.null(lab)) p <- p + labs(tag = lab)
   p
@@ -444,8 +494,11 @@ save.figure <- function(plot, name, width, height, panels = NULL) {
   dev <- pdf.device()
   ggsave(file.path(FIG.DIR, paste0(name, ".pdf")), plot,
          width = width, height = height, units = "mm", device = dev)
+  # ragg resolves fonts through systemfonts, so the PNG uses Arial too
+  png.dev <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else "png"
   ggsave(file.path(FIG.DIR, paste0(name, ".png")), plot,
-         width = width, height = height, units = "mm", dpi = 400, bg = "white")
+         width = width, height = height, units = "mm", dpi = 400, bg = "white",
+         device = png.dev)
   if (!is.null(panels)) {
     for (nm in names(panels)) {
       ggsave(file.path(FIG.DIR, "panels", paste0(name, nm, ".pdf")),
@@ -695,7 +748,7 @@ clear.figure <- function()
 
 
 # =============================================================================
-# NanoString - Figure 4
+# NanoString - Figure 5
 #
 # Reads data.xlsx (sheets: animals, nanostring.samplesheet,
 # nanostring.thresholded, virology.blood) and the IPA results in ipa/.
@@ -720,7 +773,7 @@ labels.stage <- c(Baseline  = "Baseline",
                   Late      = "10-28 DPI",
                   Recovered = "Recovered")
 
-fig4 <- list()
+fig5 <- list()
 
 
 ## ---- data --------------------------------------------------------------------
@@ -740,7 +793,7 @@ if (!nrow(meta.sub))
 pca <- cmat[, meta.sub$Sample.ID, drop = FALSE] %>%
   format.counts() %>% cpm.log() %>% run.pca(meta.sub)
 
-fig4$A <- pca$pca %>%
+fig5$A <- pca$pca %>%
   arrange(Group == "Fast") %>%            # fast responders drawn on top
   pca.panel(pca$pcs, shape.var = "Outcome", shape.values = shapes.outcome)
 
@@ -768,68 +821,64 @@ if (anyNA(d$GEq) || anyNA(d$Outcome) || anyNA(d$Pace))
   warning("viremia onset could not be determined for some animal(s); they are ",
           "not plotted in panel B.", call. = FALSE)
 
-pal <- c(Survived = "#2C6E8E", Succumbed = "#B4472B") 
-
 # spacing
-fan <- function(g, width = 0.16) {
-  ave(seq_along(g), g, FUN = function(i)
-    if (length(i) > 1) seq(-width, width, length.out = length(i)) else 0)
+# Deterministic dodge: animals sharing a position are spread `step` apart,
+# centred on the true position (reproducible, unlike random jitter)
+fan <- function(g, step) {
+  ave(seq_along(g), g, FUN = function(i) (seq_along(i) - (length(i) + 1) / 2) * step)
 }
 # group counts drive the labels, so they cannot drift from the data
 n.lab <- function(f) {
   lv  <- levels(f)
   cnt <- table(factor(f, levels = lv))
-  paste0(lv, "\n(n=", as.integer(cnt), ")")
+  paste0(lv, " (n=", as.integer(cnt), ")")
 }
 
-base.theme <- theme_classic(base_size = BASE.SIZE - 1, base_family = FONT.FAMILY) +
-  theme(axis.line  = element_line(linewidth = 0.3),
-        axis.ticks = element_line(linewidth = 0.3),
-        axis.text  = element_text(size = BASE.SIZE - 2),
-        axis.title = element_text(size = BASE.SIZE - 1),
-        legend.title = element_blank(),
-        legend.key.size = unit(3, "mm"),
-        legend.text = element_text(size = BASE.SIZE - 2))
+# "p = x" with the "=" in the text font (plotmath's == pulls in the Symbol font)
+p.lab <- function(p) paste0("italic(p)*' = ", p, "'")
+
+# Both halves are horizontal (outcome on the y-axis) and stacked to the right
+# of panel A, so the outcome labels read at 12 pt without colliding.
+# Survived plots on top.
+y.out  <- function(f) 3 - as.numeric(f)
+y.axis <- function(f) scale_y_continuous(breaks = c(2, 1), labels = n.lab(f),
+                                         limits = c(0.4, 2.85))
 
 dE <- d
-dE$xnum <- as.numeric(dE$Outcome) + fan(interaction(dE$Outcome, dE$GEq))
+dE$ynum <- y.out(dE$Outcome) + fan(interaction(dE$Outcome, dE$GEq), step = 0.38)
 medE <- aggregate(GEq ~ Outcome, dE, median)
-medE$xnum <- as.numeric(medE$Outcome)
+medE$ynum <- y.out(medE$Outcome)
 
 # Annotations are MWU p val for viremia and Fisher's exact for pace
-fig4$B <- ggplot(dE, aes(xnum, GEq, fill = Outcome)) +
+fig5$B <- ggplot(dE, aes(GEq, ynum)) +
   geom_segment(data = medE,
-               aes(x = xnum - 0.30, xend = xnum + 0.30, y = GEq, yend = GEq,
-                   colour = Outcome),
-               inherit.aes = FALSE, linewidth = 0.7, show.legend = FALSE) +
-  geom_point(shape = 21, size = 2.6, colour = "white", stroke = 0.4) +
-  annotate("text", x = 1.5, y = 10.55, label = "italic(p)== 0.41",
-           parse = TRUE, size = 2.7, family = FONT.FAMILY) +
-  scale_x_continuous(breaks = c(1, 2), labels = n.lab(dE$Outcome),
-                     limits = c(0.45, 2.55)) +
-  scale_y_continuous(breaks = c(7, 10), limits = c(6.2, 10.8)) +
-  scale_fill_manual(values = pal) + scale_colour_manual(values = pal) +
-  labs(x = NULL, y = "Viremia onset (DPI)") +
-  base.theme +
-  theme(legend.position = "bottom", legend.direction = "horizontal",
-        legend.margin = margin(0, 0, 0, 0),
-        legend.box.margin = margin(-6, 0, 0, 0))
+               aes(x = GEq, xend = GEq, y = ynum - 0.5, yend = ynum + 0.5),
+               inherit.aes = FALSE, linewidth = 0.7, colour = "grey40") +
+  geom_point(aes(colour = Animal.ID, shape = Animal.ID), size = 2.2) +
+  annotate("text", x = 8.5, y = 2.6, label = p.lab("0.41"),
+           parse = TRUE, size = PVAL.SIZE, family = FONT.FAMILY) +
+  nhp.scales(d$Animal.ID, name = NULL) +
+  y.axis(dE$Outcome) +
+  scale_x_continuous(breaks = c(7, 10), limits = c(6.2, 10.8)) +
+  labs(x = "Viremia onset (DPI)", y = NULL) +
+  theme(legend.position = "right", legend.margin = margin(0, 0, 0, 0),
+        legend.key.height = KEY.HEIGHT)
 
 dF <- d
-dF$xnum <- as.numeric(dF$Outcome) + fan(interaction(dF$Outcome, dF$Pace))
-dF$ynum <- ifelse(dF$Pace == "Fast", 1, 0)
+dF$ynum <- y.out(dF$Outcome)
+dF$xnum <- ifelse(dF$Pace == "Fast", 1, 0) +
+  fan(interaction(dF$Outcome, dF$Pace), step = 0.26)
 
-fig4$B2 <- ggplot(dF, aes(xnum, ynum, fill = Outcome)) +
-  geom_point(shape = 21, size = 2.6, colour = "white", stroke = 0.4) +
-  annotate("text", x = 1.5, y = 1.42, label = "italic(p)== 0.49",
-           parse = TRUE, size = 2.7, family = FONT.FAMILY) +
-  scale_x_continuous(breaks = c(1, 2), labels = n.lab(dF$Outcome),
-                     limits = c(0.45, 2.55)) +
-  scale_y_continuous(breaks = c(0, 1), labels = c("Slow", "Fast"),
+fig5$B2 <- ggplot(dF, aes(xnum, ynum)) +
+  geom_point(aes(colour = Animal.ID, shape = Animal.ID), size = 2.2) +
+  annotate("text", x = 0.5, y = 2.6, label = p.lab("0.49"),
+           parse = TRUE, size = PVAL.SIZE, family = FONT.FAMILY) +
+  nhp.scales(d$Animal.ID, name = NULL) +
+  y.axis(dF$Outcome) +
+  scale_x_continuous(breaks = c(0, 1), labels = c("Slow", "Fast"),
                      limits = c(-0.6, 1.6)) +
-  scale_fill_manual(values = pal) +
-  labs(x = NULL, y = "Response pace") +
-  base.theme + theme(legend.position = "none")
+  labs(x = "Response pace", y = NULL) +
+  theme(legend.position = "none")
 
 
 ## ---- panels C/D: stage vs baseline, by responder group ----------------------
@@ -867,9 +916,9 @@ de.by.group <- function(group.name, ipa.file) {
 res.fast <- de.by.group("Fast", file.path(ANALYSIS.DIR, "ipa-input-fast.csv"))
 res.slow <- de.by.group("Slow", file.path(ANALYSIS.DIR, "ipa-input-slow.csv"))
 
-fig4$C <- volcano.plot(res.fast, labels.stage = labels.stage) +
+fig5$C <- volcano.plot(res.fast, labels.stage = labels.stage) +
   ggtitle("Fast responders")
-fig4$D <- volcano.plot(res.slow, labels.stage = labels.stage) +
+fig5$D <- volcano.plot(res.slow, labels.stage = labels.stage) +
   ggtitle("Slow responders")
 
 
@@ -894,17 +943,18 @@ venn2 <- function(a, b, set.names = c("Fast", "Slow"),
                        lab = as.character(c(length(setdiff(a, b)),
                                             length(intersect(a, b)),
                                             length(setdiff(b, a)))))
-  titles <- data.frame(x = c(-0.75, 0.75), y = 1.22, lab = set.names)
+  titles <- data.frame(x = c(-1.0, 1.0), y = 1.25, lab = set.names)
   ggplot(polys, aes(x, y)) +
     geom_polygon(aes(fill = Set, group = Set), alpha = 0.5,
                  colour = "grey25", linewidth = 0.4) +
-    geom_text(data = counts, aes(label = lab), size = 3.6, fontface = "bold") +
-    geom_text(data = titles, aes(label = lab), size = 3.3, fontface = "bold") +
+    geom_text(data = counts, aes(label = lab), size = BASE.SIZE / .pt) +
+    geom_text(data = titles, aes(label = lab), size = BASE.SIZE / .pt) +
     scale_fill_manual(values = setNames(fills, set.names), guide = "none") +
-    coord_equal(clip = "off", xlim = c(-1.52, 1.52), ylim = c(-1.08, 1.36)) +
-    theme_void(base_size = BASE.SIZE) + theme(legend.position = "none")
+    coord_equal(clip = "off", xlim = c(-1.6, 1.6), ylim = c(-1.08, 1.42)) +
+    theme_void(base_size = BASE.SIZE, base_family = FONT.FAMILY) +
+    theme(legend.position = "none")
 }
-fig4$E <- venn2(groups1, groups2)
+fig5$E <- venn2(groups1, groups2)
 
 
 ## ---- panel F: IPA pathway radar ---------------------------------------------
@@ -945,10 +995,11 @@ wrap.label <- function(x, width = 13) {
 }
 varnames <- wrap.label(str_replace_all(colnames(ipa.df), "\\\\n", "\n"))
 
-fig4$F <- ggplotify::as.ggplot(~{
+fig5$F <- ggplotify::as.ggplot(~{
 
+  # ggplotify rescales base text, so cex is tuned by eye to match the panels
   op <- par(pty = "s", mar = c(2.5, 5.5, 2.5, 5.5), xpd = NA,
-            family = FONT.FAMILY)
+            family = FONT.FAMILY, ps = BASE.SIZE)
   on.exit(par(op), add = TRUE)
   fmsb::radarchart(ipa.df, seg = 4, pcol = cols.stage[c("Early", "Middle")],
                    plty = 1, plwd = 1.8, cglty = 1, cglcol = "lightgrey",
@@ -962,47 +1013,53 @@ fig4$F <- ggplotify::as.ggplot(~{
          adj = c((1 - round(cos(theta[i]), 2)) / 2, (1 - round(sin(theta[i]), 2)) / 2))
   # The two IPA columns are the fast responders' Early stage and the slow
   # responders' Middle stage, so the legend names the group, not the stage.
-  radar.labels <- c("Fast", "Slow")
-  usr <- par("usr")
-  lx  <- usr[2] - 0.10 * diff(usr[1:2])
-  ly  <- usr[4] - c(0, 0.13 * diff(usr[3:4]))   # raise 0.13 to spread further
-  for (i in 1:2)
-    legend(x = lx, y = ly[i], legend = radar.labels[i],
-           col = cols.stage[c("Early", "Middle")][i],
-           lty = 1, lwd = 2, bty = "n", cex = 0.7, seg.len = 1.4, xpd = NA)
-}) + theme(aspect.ratio = 1) + coord_cartesian(clip = "off")
+}) +
+  # ggplotify puts the radar in [0, 1]; widen x to 1.3 for the legend and
+  # keep the radar itself square
+  scale_x_continuous(limits = c(0, 1.3), expand = c(0, 0)) +
+  theme(aspect.ratio = 1 / 1.3) + coord_cartesian(clip = "off") +
+  # Legend drawn by ggplot just right of the square radar canvas, so it sits
+  # in the same place in the full figure and the standalone panel. The two
+  # IPA columns are the fast responders' Early stage and the slow responders'
+  # Middle stage, so the legend names the group, not the stage.
+  annotate("segment", x = 1.04, xend = 1.12, y = c(0.90, 0.82),
+           yend = c(0.90, 0.82), linewidth = 0.8,
+           colour = cols.stage[c("Early", "Middle")]) +
+  annotate("text", x = 1.15, y = c(0.90, 0.82), label = c("Fast", "Slow"),
+           hjust = 0, size = LABEL.SIZE, family = FONT.FAMILY)
 
 
 ## ---- assemble ----------------------------------------------------------------
 
 layout <- "
-AAAAAABBBBCCCC
+AAAAAAAABBBBBB
+AAAAAAAACCCCCC
 DDDDDDDDDDDDDD
 EEEEEEEEEEEEEE
 FFFFFFGGGGGGGG
 "
 
-fig4$full <-
-  tagged(fig4$A, "A") + tagged(fig4$B, "B") + tagged(fig4$B2) +
-  tagged(fig4$C, "C") + tagged(fig4$D, "D") +
-  tagged(fig4$E, "E") + tagged(fig4$F, "F") +
-  plot_layout(design = layout, heights = c(1.15, 1, 1, 1.45))
+fig5$full <-
+  tagged(fig5$A, "A") + tagged(fig5$B, "B") + tagged(fig5$B2) +
+  tagged(fig5$C, "C") + tagged(fig5$D, "D") +
+  tagged(fig5$E, "E") + tagged(fig5$F, "F") +
+  plot_layout(design = layout, heights = c(0.7, 0.7, 1, 1, 1.3))
 
-save.figure(fig4$full, "Figure4", FIG.WIDTH, FIG.HEIGHT,
-            panels = list(A  = list(plot = fig4$A,  size = c(90, 80)),
-                          B  = list(plot = fig4$B,  size = c(55, 75)),
-                          B2 = list(plot = fig4$B2, size = c(48, 75)),
-                          C  = list(plot = fig4$C,  size = c(180, 70)),
-                          D  = list(plot = fig4$D,  size = c(180, 70)),
-                          E  = list(plot = fig4$E,  size = c(75, 70)),
-                          F  = list(plot = fig4$F,  size = c(100, 95))))
-finish.up("fig4")
+save.figure(fig5$full, "Figure5", FIG.WIDTH, FIG.HEIGHT,
+            panels = list(A  = list(plot = fig5$A,  size = c(90, 80)),
+                          B  = list(plot = fig5$B,  size = c(100, 40)),
+                          B2 = list(plot = fig5$B2, size = c(100, 40)),
+                          C  = list(plot = fig5$C,  size = c(180, 70)),
+                          D  = list(plot = fig5$D,  size = c(180, 70)),
+                          E  = list(plot = fig5$E,  size = c(75, 70)),
+                          F  = list(plot = fig5$F,  size = c(120, 95))))
+finish.up("fig5")
 
 clear.figure()
 
 
 # =============================================================================
-# LEGENDplex - Figure 5
+# LEGENDplex - Figure 6
 #
 # Reads data.xlsx (sheets legendplex.samplesheet, legendplex.concentrations).
 #
@@ -1022,7 +1079,7 @@ FIG.HEIGHT <- 185   # mm
 GENE.D <- "CRP"            # analytes plotted as trajectories
 GENE.E <- "Galectin9"
 
-fig5 <- list()
+fig6 <- list()
 
 
 ## ---- data --------------------------------------------------------------------
@@ -1036,10 +1093,10 @@ lmat <- log2.safe(cmat)
 ## ---- panels A/B: PCA ---------------------------------------------------------
 pca <- run.pca(lmat, meta)
 
-fig5$A <- pca.panel(pca$pca, pca$pcs,
+fig6$A <- pca.panel(pca$pca, pca$pcs,
                     shape.var = "Outcome", shape.values = shapes.outcome)
 
-fig5$B <- pca$contribs %>%
+fig6$B <- pca$contribs %>%
   mutate(Magnitude = sqrt(PC1^2 + PC2^2)) %>%
   slice_max(n = 30, order_by = Magnitude, with_ties = FALSE) %>%
   ggplot() +
@@ -1047,8 +1104,8 @@ fig5$B <- pca$contribs %>%
   geom_hline(yintercept = 0, linetype = 3, col = "lightgrey") +
   geom_segment(aes(x = 0, y = 0, xend = PC1, yend = PC2), col = "darkgrey",
                alpha = 0.9, arrow = arrow(length = unit(0.05, "in"))) +
-  ggrepel::geom_text_repel(aes(PC1, PC2, label = Gene), size = 2,
-                           fontface = "bold", max.overlaps = Inf) +
+  ggrepel::geom_text_repel(aes(PC1, PC2, label = Gene), size = LABEL.SIZE,
+                           max.overlaps = Inf) +
   labs(x = pca$pcs[1], y = pca$pcs[2]) +
   theme(legend.position = "none")
 
@@ -1076,7 +1133,7 @@ write.csv(res.outcome, file.path(ANALYSIS.DIR, "legendplex-outcome-7to21dpi.csv"
           row.names = FALSE)
 
 # Contrast is described 
-fig5$C <- volcano.plot(res.outcome, facet = FALSE, n.up = 10,
+fig6$C <- volcano.plot(res.outcome, facet = FALSE, n.up = 10,
                        xlim = c(-4, 8), xbreaks = c(-4, 0, 4, 8),
                        ylim = c(NA, 20))
 
@@ -1088,7 +1145,7 @@ res.stage <- de.contrast(m.ends, "Stage", "Baseline - Recovered")
 write.csv(res.stage, file.path(ANALYSIS.DIR, "legendplex-baseline-vs-recovered.csv"),
           row.names = FALSE)
 
-fig5$F <- volcano.plot(res.stage, facet = FALSE, n.up = 10, n.down = 10,
+fig6$F <- volcano.plot(res.stage, facet = FALSE, n.up = 10, n.down = 10,
                        xlim = c(-4, 8), xbreaks = c(-4, 0, 4, 8),
                        ylim = c(NA, 100))
 
@@ -1119,26 +1176,22 @@ line.plot <- function(gene, show.legend = FALSE) {
   if (!nrow(df.sub))
     stop("Analyte '", gene, "' not found. Available: ",
          paste(sort(unique(df.lfc$Gene)), collapse = ", "), call. = FALSE)
-  p <- ggplot(df.sub, aes(DPI, logFC.from.day0, group = Animal.ID)) +
+  p <- ggplot(df.sub, aes(DPI, logFC.from.day0, group = Animal.ID,
+                          colour = Animal.ID)) +
     geom_hline(yintercept = 0, linetype = 3, col = "lightgrey") +
-    geom_line(aes(colour = Outcome), linewidth = 0.5, alpha = 0.8) +
-    geom_point(aes(shape = Outcome, fill = Outcome),
-               size = 2, colour = "grey20", stroke = 0.4) +
-    scale_shape_manual(values = shapes.outcome) +
-    scale_fill_manual(values = cols.outcome) +
-    scale_colour_manual(values = cols.outcome) +
-    scale_x_continuous(breaks = breaks.dates) +
-    labs(title = gene, x = "DPI", y = "FC from baseline (log2)",
-         shape = NULL, fill = NULL, colour = NULL)
+    geom_line(lineend = "round") +
+    geom_point(aes(shape = Animal.ID), size = 1.8) +
+    nhp.scales(df.lfc$Animal.ID[!is.na(df.lfc$logFC.from.day0)],
+               name = NULL) +
+    scale_x_continuous("Days postinfection", breaks = breaks.dates) +
+    labs(title = gene, y = "FC from baseline (log2)")
   if (show.legend)
-    p + theme(legend.position = "right",
-              legend.text = element_text(size = BASE.SIZE - 1),
-              legend.key.height = unit(4, "mm"))
+    p + theme(legend.position = "right", legend.key.height = KEY.HEIGHT)
   else p + theme(legend.position = "none")
 }
 
-fig5$D <- line.plot(GENE.D, show.legend = TRUE)
-fig5$E <- line.plot(GENE.E)
+fig6$D <- line.plot(GENE.D, show.legend = TRUE)
+fig6$E <- line.plot(GENE.E)
 
 
 ## ---- assemble ----------------------------------------------------------------
@@ -1149,20 +1202,20 @@ CCCCDDDD
 EEEEFFFF
 "
 
-fig5$full <-
-  tagged(fig5$A, "A", title.hjust = 0) + tagged(fig5$B, "B", title.hjust = 0) +
-  tagged(fig5$C, "C", title.hjust = 0) + tagged(fig5$D, "D", title.hjust = 0) +
-  tagged(fig5$E, "E", title.hjust = 0) + tagged(fig5$F, "F", title.hjust = 0) +
-  plot_layout(design = layout, heights = c(1.1, 1, 1))
+fig6$full <-
+  tagged(fig6$A, "A") + tagged(fig6$B, "B") +
+  tagged(fig6$C, "C") + tagged(fig6$D, "D") +
+  tagged(fig6$E, "E") + tagged(fig6$F, "F") +
+  plot_layout(design = layout, heights = c(1.15, 1, 1))
 
-save.figure(fig5$full, "Figure5", FIG.WIDTH, FIG.HEIGHT,
-            panels = list(A = list(plot = fig5$A, size = c(105, 78)),
-                          B = list(plot = fig5$B, size = c(105, 78)),
-                          C = list(plot = fig5$C, size = c(100, 72)),
-                          D = list(plot = fig5$D, size = c(100, 72)),
-                          E = list(plot = fig5$E, size = c(100, 72)),
-                          F = list(plot = fig5$F, size = c(100, 72))))
-finish.up("fig5")
+save.figure(fig6$full, "Figure6", FIG.WIDTH, FIG.HEIGHT,
+            panels = list(A = list(plot = fig6$A, size = c(105, 78)),
+                          B = list(plot = fig6$B, size = c(105, 78)),
+                          C = list(plot = fig6$C, size = c(100, 72)),
+                          D = list(plot = fig6$D, size = c(100, 72)),
+                          E = list(plot = fig6$E, size = c(100, 72)),
+                          F = list(plot = fig6$F, size = c(100, 72))))
+finish.up("fig6")
 
 clear.figure()
 
@@ -1171,7 +1224,7 @@ clear.figure()
 # NanoString - Supplemental Figure S1
 #
 # Panels:
-#   A  PCA of ALL animals, non-responders included (Figure 4A shows only the
+#   A  PCA of ALL animals, non-responders included (Figure 5A shows only the
 #      seven viremic animals). Shape encodes responder group.
 #   B  Succumbed vs survived at each group's initial response timepoint
 #      (Fast: Early / 3-4 DPI; Slow: Middle / 7 DPI)

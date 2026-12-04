@@ -1230,7 +1230,8 @@ clear.figure()
 # NanoString - Supplemental Figure S1
 #
 # PCA of ALL animals, non-responders included (Figure 5A shows only the
-# seven viremic animals). Shape encodes responder group.
+# seven viremic animals). Shape encodes clinical group (Symptomatic,
+# Succumbed, Asymptomatic), as in Figure 5A.
 # (Succumbed vs survived at the initial response, formerly S1B, is now the
 # Initial row of Figure 5B.)
 # =============================================================================
@@ -1254,7 +1255,7 @@ pca <- cmat %>% format.counts() %>% cpm.log() %>% run.pca(meta)
 
 figS1$A <- pca$pca %>%
   arrange(Group != "Non-responder") %>%   # responders drawn on top
-  pca.panel(pca$pcs, shape.var = "Group", shape.values = shapes.group)
+  pca.panel(pca$pcs, shape.var = "Clinical", shape.values = shapes.clinical)
 
 
 ## ---- save --------------------------------------------------------------------

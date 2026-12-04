@@ -812,9 +812,9 @@ fig5$A <- pca$pca %>%
 
 
 ## ---- panel B: succumbed vs survived, initial / intermediate / late ---------
-# Same DE as Figure S1B (Succumbed - Survived: positive fold change = higher
+# Same DE as the former Figure S1B (Succumbed - Survived: positive fold change = higher
 # in animals that succumbed), at three matched points in each group's course:
-#   Initial       Fast 3-4 DPI + Slow 7 DPI    (the S1B comparison)
+#   Initial       Fast 3-4 DPI + Slow 7 DPI    (the former S1B comparison)
 #   Intermediate  Fast 7 DPI   + Slow 10 DPI
 #   Late          Fast 10 DPI  + Slow 14 DPI   (Su-3 has no 14 DPI sample)
 # One sample per animal, so blocking is a no-op.
@@ -855,7 +855,7 @@ message("Panel B significant: ",
 labels.outcome.tp <- c(Initial      = "Initial (fast 3-4 / slow 7 DPI)",
                        Intermediate = "Intermediate (fast 7 / slow 10 DPI)",
                        Late         = "Late (fast 10 / slow 14 DPI)")
-# Axes fitted to the data and shared across rows (S1B's -3..8 / 0..10 would
+# Axes fitted to the data and shared across rows (volcano.plot's default -3..8 / 0..10 would
 # flatten every point onto the x-axis); padj = 0.05 dashed as in panel E.
 B.XMAX <- max(2, ceiling(max(abs(res.outcome$lfc), na.rm = TRUE)))
 B.XLIM <- c(-B.XMAX, B.XMAX)
@@ -1229,16 +1229,15 @@ clear.figure()
 # =============================================================================
 # NanoString - Supplemental Figure S1
 #
-# Panels:
-#   A  PCA of ALL animals, non-responders included (Figure 5A shows only the
-#      seven viremic animals). Shape encodes responder group.
-#   B  Succumbed vs survived at each group's initial response timepoint
-#      (Fast: Early / 3-4 DPI; Slow: Middle / 7 DPI)
+# PCA of ALL animals, non-responders included (Figure 5A shows only the
+# seven viremic animals). Shape encodes responder group.
+# (Succumbed vs survived at the initial response, formerly S1B, is now the
+# Initial row of Figure 5B.)
 # =============================================================================
 
 
-FIG.WIDTH  <- 180   # mm
-FIG.HEIGHT <- 95    # mm
+FIG.WIDTH  <- 105   # mm
+FIG.HEIGHT <- 85    # mm
 
 figS1 <- list()
 
@@ -1250,7 +1249,7 @@ cmat <- ns$mat
 report.cohort(meta)
 
 
-## ---- panel A: PCA of all animals --------------------------------------------
+## ---- PCA of all animals -----------------------------------------------------
 pca <- cmat %>% format.counts() %>% cpm.log() %>% run.pca(meta)
 
 figS1$A <- pca$pca %>%
@@ -1258,58 +1257,9 @@ figS1$A <- pca$pca %>%
   pca.panel(pca$pcs, shape.var = "Group", shape.values = shapes.group)
 
 
-## ---- panel B: outcome at each group's initial response -----------------------
-
-m.init <- meta %>%
-  filter((Group == "Fast" & Stage == "Early") |
-         (Group == "Slow" & Stage == "Middle")) %>%
-  as.data.frame()
-rownames(m.init) <- m.init$Sample.ID
-m.init$Outcome <- droplevels(m.init$Outcome)
-
-message("Panel B: ", nrow(m.init), " samples (",
-        sum(m.init$Group == "Fast"), " Fast/Early, ",
-        sum(m.init$Group == "Slow"), " Slow/Middle); outcomes: ",
-        paste(names(table(m.init$Outcome)), table(m.init$Outcome),
-              sep = "=", collapse = ", "))
-
-if (nlevels(m.init$Outcome) < 2) {
-  warning("Panel B needs both outcomes at the initial timepoint; only ",
-          paste(levels(m.init$Outcome), collapse = ", "), " present.",
-          call. = FALSE)
-  figS1$B <- ggplot() + theme_void()
-} else {
-  model <- model.matrix(~ 0 + Outcome, data = m.init)
-  colnames(model) <- levels(m.init$Outcome)
-  contrs <- limma::makeContrasts(contrasts = "Succumbed - Survived",
-                                 levels = colnames(model))
-
-  fit <- cmat[, rownames(m.init), drop = FALSE] %>%
-    format.counts() %>% run.de.counts(model, contrs, block = m.init$Animal.ID)
-
-  res.init <- colnames(contrs) %>%
-    lapply(format.results, ebayes.output = fit) %>%
-    do.call(rbind, .)
-  write.csv(res.init, file.path(ANALYSIS.DIR, "nanostring-outcome-initial.csv"),
-            row.names = FALSE)
-
-  # positive fold change = higher in animals that succumbed
-  figS1$B <- volcano.plot(res.init, facet = FALSE, n.up = 8, n.down = 8) +
-    ggtitle("Succumbed vs survived, initial response")
-}
-
-
-## ---- assemble ----------------------------------------------------------------
-layout <- "
-AAAAAAABBBBBBB
-"
-
-figS1$full <- tagged(figS1$A, "A") + tagged(figS1$B, "B") +
-  plot_layout(design = layout)
-
-save.figure(figS1$full, "FigureS1", FIG.WIDTH, FIG.HEIGHT,
-            panels = list(A = list(plot = figS1$A, size = c(105, 85)),
-                          B = list(plot = figS1$B, size = c(90, 85))))
+## ---- save --------------------------------------------------------------------
+# single panel: no panel letter, no separate panels/ copy
+save.figure(tagged(figS1$A), "FigureS1", FIG.WIDTH, FIG.HEIGHT)
 finish.up("figS1")
 
 clear.figure()

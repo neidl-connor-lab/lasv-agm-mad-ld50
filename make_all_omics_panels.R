@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # =============================================================================
-# LASV NanoString / LEGENDplex figures -- Figures 5, 6, S1 and S2
+# LASV NanoString / LEGENDplex figures -- Figures 5, 6 and S1
 #
 #   Rscript make_all_panels.R [data-directory]
 #
@@ -14,7 +14,6 @@
 #   nanostring.thresholded    transcriptomics counts
 #   legendplex.samplesheet    proteomics metadata
 #   legendplex.concentrations proteomics concentrations
-#   virology.blood            blood viral load by DPI (Figure 5B)
 # IPA results for Figure 5F are read from the ipa/ directory.
 # =============================================================================
 
@@ -156,8 +155,13 @@ cols.reg       <- c(Up = "#e41a1c", Down = "#377eb8")
 shapes.group   <- c("Fast" = 23, "Slow" = 22, "Non-responder" = 21)
 shapes.outcome <- c("Survived" = 21, "Succumbed" = 24)
 cols.outcome   <- c("Survived" = "black", "Succumbed" = "#e41a1c")
+# Clinical group (from the NHP ID prefix) for PCA shapes: Figure 5A and 6A.
+# Every survivor in Figure 5 is symptomatic, so 5A shows the first two only.
+shapes.clinical <- c("Symptomatic" = 21, "Succumbed" = 24, "Asymptomatic" = 22)
+clinical.prefix <- c("Sym" = "Symptomatic", "Su" = "Succumbed",
+                     "Asym" = "Asymptomatic")
 
-# Per-animal (NHP) shapes and colours: Figure 5B and Figure 6D/E.
+# Per-animal (NHP) shapes and colours: Figure 6D/E.
 # Su = succumbed (red), Sym = symptomatic survivor (black),
 # Asym = asymptomatic survivor (dark grey).
 shpe.nhp <- c("Su-1"   = 3,  "Su-2"   = 4,  "Su-3"   = 8,  "Su-4"   = 15,
@@ -549,6 +553,14 @@ finish.meta <- function(meta) {
   if (any(is.na(meta$Outcome)))
     stop("Unrecognised Outcome value(s); expected Survived/Succumbed.",
          call. = FALSE)
+  meta$Clinical <- factor(unname(clinical.prefix[sub("-.*$", "", meta$Animal.ID)]),
+                          levels = names(shapes.clinical))
+  if (any(is.na(meta$Clinical)))
+    stop("Cannot derive clinical group (Su/Sym/Asym prefix) for: ",
+         paste(unique(meta$Animal.ID[is.na(meta$Clinical)]), collapse = ", "),
+         call. = FALSE)
+  if (any((meta$Clinical == "Succumbed") != (meta$Outcome == "Succumbed")))
+    stop("Clinical group (ID prefix) disagrees with Outcome.", call. = FALSE)
   meta <- as.data.frame(meta)
   rownames(meta) <- meta$Sample.ID
   meta
@@ -751,26 +763,26 @@ clear.figure <- function()
 # NanoString - Figure 5
 #
 # Reads data.xlsx (sheets: animals, nanostring.samplesheet,
-# nanostring.thresholded, virology.blood) and the IPA results in ipa/.
+# nanostring.thresholded) and the IPA results in ipa/.
 #
 # Panels:
 #   A  PCA of the seven viremic animals, colored by DPI
-#   B  Viremia onset and response pace by outcome
+#   B  Succumbed vs survived at initial / intermediate / late timepoints
 #   C  Fast responders: each stage vs Baseline
 #   D  Slow responders: each stage vs Baseline
-#   E  Overlap of the two initial responses
+#   E  Fast 3-4 DPI vs slow 7 DPI (initial responses), limma
 #   F  IPA radar
 # =============================================================================
 
 
 FIG.WIDTH  <- 180   # mm
-FIG.HEIGHT <- 230   # mm
+FIG.HEIGHT <- 250   # mm
 
 
 labels.stage <- c(Baseline  = "Baseline",
                   Early     = "3-4 DPI",
                   Middle    = "7 DPI",
-                  Late      = "10-28 DPI",
+                  Late      = "10-14/terminal DPI",
                   Recovered = "Recovered")
 
 fig5 <- list()
@@ -795,95 +807,85 @@ pca <- cmat[, meta.sub$Sample.ID, drop = FALSE] %>%
 
 fig5$A <- pca$pca %>%
   arrange(Group == "Fast") %>%            # fast responders drawn on top
-  pca.panel(pca$pcs, shape.var = "Outcome", shape.values = shapes.outcome)
+  mutate(Clinical = droplevels(Clinical)) %>%
+  pca.panel(pca$pcs, shape.var = "Clinical", shape.values = shapes.clinical)
 
 
-## ---- panel B: viremia kinetics (two plots, one panel) -----------------------
-# Viremia onset is the first DPI with detectable genomes in blood; pace is the
-# responder group and outcome comes from the 'animals' sheet.
-vb <- read.any("virology.blood", what = "virology.blood")
-c.nhp <- pick.col(vb, c("NHP", "NHP.ID", "animal"), "animal ID")
-c.gq  <- pick.col(vb, c("GEq/mL", "GEq.mL", "GEq"), "GEq/mL")
-vb <- vb[!is.na(vb[[c.gq]]) & vb[[c.gq]] > 0, , drop = FALSE]
-vk <- load.animals()
-vk$GEq <- vapply(vk$Animal.ID, function(a) {
-  dpi <- vb$DPI[vb[[c.nhp]] == a]
-  if (length(dpi)) min(dpi) else NA_real_
-}, numeric(1))
-vk$Pace <- case_when(vk$Animal.ID %in% fast.animals ~ "Fast",
-                     vk$Animal.ID %in% slow.animals ~ "Slow",
-                     TRUE                           ~ "Non-responder")
-
-d <- vk[vk$Pace != "Non-responder", , drop = FALSE]
-d$Outcome <- factor(str_to_title(d$Outcome), levels = c("Survived", "Succumbed"))
-d$Pace    <- factor(d$Pace, levels = c("Fast", "Slow"))
-if (anyNA(d$GEq) || anyNA(d$Outcome) || anyNA(d$Pace))
-  warning("viremia onset could not be determined for some animal(s); they are ",
-          "not plotted in panel B.", call. = FALSE)
-
-# spacing
-# Deterministic dodge: animals sharing a position are spread `step` apart,
-# centred on the true position (reproducible, unlike random jitter)
-fan <- function(g, step) {
-  ave(seq_along(g), g, FUN = function(i) (seq_along(i) - (length(i) + 1) / 2) * step)
+## ---- panel B: succumbed vs survived, initial / intermediate / late ---------
+# Same DE as Figure S1B (Succumbed - Survived: positive fold change = higher
+# in animals that succumbed), at three matched points in each group's course:
+#   Initial       Fast 3-4 DPI + Slow 7 DPI    (the S1B comparison)
+#   Intermediate  Fast 7 DPI   + Slow 10 DPI
+#   Late          Fast 10 DPI  + Slow 14 DPI   (Su-3 has no 14 DPI sample)
+# One sample per animal, so blocking is a no-op.
+outcome.timepoints <- list(Initial      = list(fast = c(3, 4), slow = 7),
+                           Intermediate = list(fast = 7,       slow = 10),
+                           Late         = list(fast = 10,      slow = 14))
+outcome.at <- function(nm) {
+  tp <- outcome.timepoints[[nm]]
+  m <- meta[(meta$Group == "Fast" & meta$DPI %in% tp$fast) |
+              (meta$Group == "Slow" & meta$DPI %in% tp$slow), , drop = FALSE]
+  m$Outcome <- droplevels(m$Outcome)
+  by.outcome <- tapply(m$Animal.ID, m$Outcome,
+                       function(a) paste(sort(a), collapse = ","))
+  message("Panel B ", nm, ": ",
+          paste(names(by.outcome), "=", by.outcome, collapse = "; "))
+  if (nlevels(m$Outcome) < 2)
+    stop("Panel B ", nm, " needs both outcomes.", call. = FALSE)
+  model <- model.matrix(~ 0 + Outcome, data = m)
+  colnames(model) <- levels(m$Outcome)
+  contrs <- limma::makeContrasts(contrasts = "Succumbed - Survived",
+                                 levels = colnames(model))
+  cmat[, rownames(m), drop = FALSE] %>%
+    format.counts() %>%
+    run.de.counts(model, contrs, block = m$Animal.ID) %>%
+    format.results(coef = "Succumbed - Survived") %>%
+    mutate(Stage = nm)
 }
-# group counts drive the labels, so they cannot drift from the data
-n.lab <- function(f) {
-  lv  <- levels(f)
-  cnt <- table(factor(f, levels = lv))
-  paste0(lv, " (n=", as.integer(cnt), ")")
-}
+res.outcome <- names(outcome.timepoints) %>% lapply(outcome.at) %>%
+  bind_rows() %>%
+  mutate(Stage = factor(Stage, levels = names(outcome.timepoints)))
+write.csv(res.outcome, file.path(ANALYSIS.DIR, "nanostring-outcome-timepoints.csv"),
+          row.names = FALSE)
+message("Panel B significant: ",
+        paste(names(outcome.timepoints),
+              tapply(res.outcome$Significant, res.outcome$Stage, sum),
+              sep = "=", collapse = ", "))
 
-# "p = x" with the "=" in the text font (plotmath's == pulls in the Symbol font)
-p.lab <- function(p) paste0("italic(p)*' = ", p, "'")
-
-# Both halves are horizontal (outcome on the y-axis) and stacked to the right
-# of panel A, so the outcome labels read at 12 pt without colliding.
-# Survived plots on top.
-y.out  <- function(f) 3 - as.numeric(f)
-y.axis <- function(f) scale_y_continuous(breaks = c(2, 1), labels = n.lab(f),
-                                         limits = c(0.4, 2.85))
-
-dE <- d
-dE$ynum <- y.out(dE$Outcome) + fan(interaction(dE$Outcome, dE$GEq), step = 0.38)
-medE <- aggregate(GEq ~ Outcome, dE, median)
-medE$ynum <- y.out(medE$Outcome)
-
-# Annotations are MWU p val for viremia and Fisher's exact for pace
-fig5$B <- ggplot(dE, aes(GEq, ynum)) +
-  geom_segment(data = medE,
-               aes(x = GEq, xend = GEq, y = ynum - 0.5, yend = ynum + 0.5),
-               inherit.aes = FALSE, linewidth = 0.7, colour = "grey40") +
-  geom_point(aes(colour = Animal.ID, shape = Animal.ID), size = 2.2) +
-  annotate("text", x = 8.5, y = 2.6, label = p.lab("0.41"),
-           parse = TRUE, size = PVAL.SIZE, family = FONT.FAMILY) +
-  nhp.scales(d$Animal.ID, name = NULL) +
-  y.axis(dE$Outcome) +
-  scale_x_continuous(breaks = c(7, 10), limits = c(6.2, 10.8)) +
-  labs(x = "Viremia onset (DPI)", y = NULL) +
-  theme(legend.position = "right", legend.margin = margin(0, 0, 0, 0),
-        legend.key.height = KEY.HEIGHT)
-
-dF <- d
-dF$ynum <- y.out(dF$Outcome)
-dF$xnum <- ifelse(dF$Pace == "Fast", 1, 0) +
-  fan(interaction(dF$Outcome, dF$Pace), step = 0.26)
-
-fig5$B2 <- ggplot(dF, aes(xnum, ynum)) +
-  geom_point(aes(colour = Animal.ID, shape = Animal.ID), size = 2.2) +
-  annotate("text", x = 0.5, y = 2.6, label = p.lab("0.49"),
-           parse = TRUE, size = PVAL.SIZE, family = FONT.FAMILY) +
-  nhp.scales(d$Animal.ID, name = NULL) +
-  y.axis(dF$Outcome) +
-  scale_x_continuous(breaks = c(0, 1), labels = c("Slow", "Fast"),
-                     limits = c(-0.6, 1.6)) +
-  labs(x = "Response pace", y = NULL) +
-  theme(legend.position = "none")
+labels.outcome.tp <- c(Initial      = "Initial (fast 3-4 / slow 7 DPI)",
+                       Intermediate = "Intermediate (fast 7 / slow 10 DPI)",
+                       Late         = "Late (fast 10 / slow 14 DPI)")
+# Axes fitted to the data and shared across rows (S1B's -3..8 / 0..10 would
+# flatten every point onto the x-axis); padj = 0.05 dashed as in panel E.
+B.XMAX <- max(2, ceiling(max(abs(res.outcome$lfc), na.rm = TRUE)))
+B.XLIM <- c(-B.XMAX, B.XMAX)
+B.YLIM <- c(0, max(1.5, ceiling(2 * max(-log10(res.outcome$padj),
+                                        na.rm = TRUE)) / 2))
+fig5$B <- volcano.plot(res.outcome, facet = TRUE, n.up = 8, n.down = 8,
+                       xlim = B.XLIM, xbreaks = seq(-B.XMAX, B.XMAX, by = 1),
+                       ylim = B.YLIM) +
+  facet_wrap(~ Stage, ncol = 1, labeller = labeller(Stage = labels.outcome.tp)) +
+  geom_hline(yintercept = -log10(0.05), linetype = 2, colour = "grey60",
+             linewidth = 0.3) +
+  # direction labels in the top row only, below the padj = 0.05 line
+  geom_text(data = data.frame(Stage = factor("Initial",
+                                             levels = names(outcome.timepoints)),
+                              lfc = B.XLIM, padj = 1, hj = c(0, 1),
+                              lab = c("Survived", "Succumbed")),
+            aes(label = lab, hjust = hj), y = 0.85, vjust = 0.5,
+            size = LABEL.SIZE, family = FONT.FAMILY) +
+  ggtitle("Succumbed vs survived")
+# fewer y ticks for the short rows (replaces volcano.plot's y scale)
+fig5$B <- suppressMessages(fig5$B +
+  scale_y_continuous(limits = B.YLIM, breaks = c(0, 0.5, 1, 1.5),
+                     labels = c("0", "", "1", "")))
 
 
 ## ---- panels C/D: stage vs baseline, by responder group ----------------------
 de.by.group <- function(group.name, ipa.file) {
-  m <- meta[meta$Group == group.name & !is.na(meta$Stage), , drop = FALSE]
+  # 21-35 DPI samples are dropped, so the Late stage is 10-14 DPI or terminal
+  m <- meta[meta$Group == group.name & !is.na(meta$Stage) &
+              !meta$DPI %in% c(21, 28, 35), , drop = FALSE]
   m$Stage <- droplevels(m$Stage)
   need <- c("Baseline", "Early", "Middle", "Late")
   if (!all(need %in% levels(m$Stage)))
@@ -922,39 +924,41 @@ fig5$D <- volcano.plot(res.slow, labels.stage = labels.stage) +
   ggtitle("Slow responders")
 
 
-## ---- panel E: overlap of the two initial responses --------------------------
-sig.genes <- function(res, stage)
-  res %>% filter(Stage == stage, Significant) %>% pull(Gene) %>% unique()
+## ---- panel E: fast 3-4 DPI vs slow 7 DPI (initial responses) --------------
+# Direct limma comparison of each group's initial-response samples. One sample
+# per animal, so there is no within-animal blocking. Contrast is Slow - Fast:
+# negative fold change = higher in fast responders (left), positive = higher
+# in slow responders (right).
+m.init <- meta[(meta$Group == "Fast" & meta$DPI %in% c(3, 4)) |
+                 (meta$Group == "Slow" & meta$DPI == 7), , drop = FALSE]
+m.init$Init <- factor(as.character(m.init$Group), levels = c("Fast", "Slow"))
+message("Panel E samples: ",
+        paste(names(table(m.init$Init)), table(m.init$Init), sep = "=", collapse = ", "))
+model.init <- model.matrix(~ 0 + Init, data = m.init)
+colnames(model.init) <- levels(m.init$Init)
+contrs.init <- limma::makeContrasts(contrasts = "Slow - Fast",
+                                    levels = colnames(model.init))
+res.init <- cmat[, rownames(m.init), drop = FALSE] %>%
+  format.counts() %>%
+  run.de.counts(model.init, contrs.init, block = m.init$Animal.ID) %>%
+  format.results(coef = "Slow - Fast")
+write.csv(res.init, file.path(ANALYSIS.DIR, "nanostring-fast3to4-vs-slow7.csv"),
+          row.names = FALSE)
+message("Panel E: lfc range ", paste(round(range(res.init$lfc), 2), collapse = " to "),
+        "; max -log10 padj ", round(max(-log10(res.init$padj)), 2),
+        "; significant ", sum(res.init$Significant))
 
-groups1 <- sig.genes(res.fast, "Early")    # fast responders, Early
-groups2 <- sig.genes(res.slow, "Middle")   # slow responders, Middle
-
-
-venn2 <- function(a, b, set.names = c("Fast", "Slow"),
-                  fills = c("steelblue", "firebrick")) {
-  circle <- function(x0, r = 1, n = 200) {
-    t <- seq(0, 2 * pi, length.out = n)
-    data.frame(x = x0 + r * cos(t), y = r * sin(t))
-  }
-  polys <- rbind(transform(circle(-0.45), Set = set.names[1]),
-                 transform(circle( 0.45), Set = set.names[2]))
-  polys$Set <- factor(polys$Set, levels = set.names)
-  counts <- data.frame(x = c(-1.0, 0, 1.0), y = 0,
-                       lab = as.character(c(length(setdiff(a, b)),
-                                            length(intersect(a, b)),
-                                            length(setdiff(b, a)))))
-  titles <- data.frame(x = c(-1.0, 1.0), y = 1.25, lab = set.names)
-  ggplot(polys, aes(x, y)) +
-    geom_polygon(aes(fill = Set, group = Set), alpha = 0.5,
-                 colour = "grey25", linewidth = 0.4) +
-    geom_text(data = counts, aes(label = lab), size = BASE.SIZE / .pt) +
-    geom_text(data = titles, aes(label = lab), size = BASE.SIZE / .pt) +
-    scale_fill_manual(values = setNames(fills, set.names), guide = "none") +
-    coord_equal(clip = "off", xlim = c(-1.6, 1.6), ylim = c(-1.08, 1.42)) +
-    theme_void(base_size = BASE.SIZE, base_family = FONT.FAMILY) +
-    theme(legend.position = "none")
-}
-fig5$E <- venn2(groups1, groups2)
+E.XLIM <- c(-2, 2)
+E.YLIM <- c(0, 1.5)   # 1.3 = padj 0.05
+fig5$E <- volcano.plot(res.init, facet = FALSE, n.up = 6, n.down = 6,
+                       xlim = E.XLIM, xbreaks = c(-2, -1, 0, 1, 2),
+                       ylim = E.YLIM) +
+  annotate("text", x = E.XLIM, y = Inf, vjust = 1.2, hjust = c(0, 1),
+           label = c("Fast\n(3-4 DPI)", "Slow\n(7 DPI)"),
+           size = LABEL.SIZE, family = FONT.FAMILY, lineheight = 0.9) +
+  geom_hline(yintercept = -log10(0.05), linetype = 2, colour = "grey60",
+             linewidth = 0.3) +
+  ggtitle("Initial response,\nfast vs. slow")
 
 
 ## ---- panel F: IPA pathway radar ---------------------------------------------
@@ -1032,26 +1036,23 @@ fig5$F <- ggplotify::as.ggplot(~{
 ## ---- assemble ----------------------------------------------------------------
 
 layout <- "
-AAAAAAAABBBBBB
-AAAAAAAACCCCCC
+AAAAAAABBBBBBB
+CCCCCCCCCCCCCC
 DDDDDDDDDDDDDD
-EEEEEEEEEEEEEE
-FFFFFFGGGGGGGG
+EEEEEE#FFFFFFF
 "
 
 fig5$full <-
-  tagged(fig5$A, "A") + tagged(fig5$B, "B") + tagged(fig5$B2) +
-  tagged(fig5$C, "C") + tagged(fig5$D, "D") +
-  tagged(fig5$E, "E") + tagged(fig5$F, "F") +
-  plot_layout(design = layout, heights = c(0.7, 0.7, 1, 1, 1.3))
+  tagged(fig5$A, "A") + tagged(fig5$B, "B") + tagged(fig5$C, "C") +
+  tagged(fig5$D, "D") + tagged(fig5$E, "E") + tagged(fig5$F, "F") +
+  plot_layout(design = layout, heights = c(1.8, 1, 1, 1.8))
 
 save.figure(fig5$full, "Figure5", FIG.WIDTH, FIG.HEIGHT,
             panels = list(A  = list(plot = fig5$A,  size = c(90, 80)),
-                          B  = list(plot = fig5$B,  size = c(100, 40)),
-                          B2 = list(plot = fig5$B2, size = c(100, 40)),
+                          B  = list(plot = fig5$B,  size = c(100, 80)),
                           C  = list(plot = fig5$C,  size = c(180, 70)),
                           D  = list(plot = fig5$D,  size = c(180, 70)),
-                          E  = list(plot = fig5$E,  size = c(75, 70)),
+                          E  = list(plot = fig5$E,  size = c(80, 90)),
                           F  = list(plot = fig5$F,  size = c(120, 95))))
 finish.up("fig5")
 
@@ -1065,11 +1066,11 @@ clear.figure()
 #
 # Panels:
 #   A  PCA of log2 concentrations, coloured by DPI
-#   B  Top PCA loadings
-#   C  Succumbed vs survived, 7-21 DPI
+#   B  7-10 DPI vs baseline, all animals
+#   C  Acute disease outcome differences (succumbed vs survived, 7-21 DPI)
 #   D  CRP trajectory from baseline
 #   E  Galectin-9 trajectory from baseline
-#   F  Baseline vs recovered
+#   F  Recovery (28-35 DPI) vs. baseline
 # =============================================================================
 
 
@@ -1094,20 +1095,8 @@ lmat <- log2.safe(cmat)
 pca <- run.pca(lmat, meta)
 
 fig6$A <- pca.panel(pca$pca, pca$pcs,
-                    shape.var = "Outcome", shape.values = shapes.outcome)
+                    shape.var = "Clinical", shape.values = shapes.clinical)
 
-fig6$B <- pca$contribs %>%
-  mutate(Magnitude = sqrt(PC1^2 + PC2^2)) %>%
-  slice_max(n = 30, order_by = Magnitude, with_ties = FALSE) %>%
-  ggplot() +
-  geom_vline(xintercept = 0, linetype = 3, col = "lightgrey") +
-  geom_hline(yintercept = 0, linetype = 3, col = "lightgrey") +
-  geom_segment(aes(x = 0, y = 0, xend = PC1, yend = PC2), col = "darkgrey",
-               alpha = 0.9, arrow = arrow(length = unit(0.05, "in"))) +
-  ggrepel::geom_text_repel(aes(PC1, PC2, label = Gene), size = LABEL.SIZE,
-                           max.overlaps = Inf) +
-  labs(x = pca$pcs[1], y = pca$pcs[2]) +
-  theme(legend.position = "none")
 
 
 ## ---- a one-contrast DE helper -----------------------------------------------
@@ -1126,6 +1115,21 @@ de.contrast <- function(m, design.var, contrast.str) {
 }
 
 
+## ---- panel B: 7-10 DPI vs baseline, all animals ------------------------------
+m.acute <- meta %>%
+  filter(DPI %in% c(0, 7, 10)) %>%
+  mutate(Acute = factor(ifelse(DPI == 0, "Baseline", "Acute"),
+                        levels = c("Baseline", "Acute")))
+res.acute <- de.contrast(m.acute, "Acute", "Acute - Baseline")
+write.csv(res.acute, file.path(ANALYSIS.DIR, "legendplex-allanimals-7to10dpi.csv"),
+          row.names = FALSE)
+
+fig6$B <- volcano.plot(res.acute, facet = FALSE, n.up = 10,
+                       xlim = c(-6, 8), xbreaks = c(-4, 0, 4, 8),
+                       ylim = c(NA, 10)) +
+  ggtitle("7-10 DPI vs. baseline")
+
+
 ## ---- panel C: succumbed vs survived, 7-21 DPI --------------------------------
 m.mid <- meta %>% filter(DPI >= 7, DPI <= 21)
 res.outcome <- de.contrast(m.mid, "Outcome", "Succumbed - Survived")
@@ -1135,7 +1139,8 @@ write.csv(res.outcome, file.path(ANALYSIS.DIR, "legendplex-outcome-7to21dpi.csv"
 # Contrast is described 
 fig6$C <- volcano.plot(res.outcome, facet = FALSE, n.up = 10,
                        xlim = c(-4, 8), xbreaks = c(-4, 0, 4, 8),
-                       ylim = c(NA, 20))
+                       ylim = c(NA, 20)) +
+  ggtitle("Acute disease outcome differences")
 
 
 ## ---- panel F: baseline vs recovered ------------------------------------------
@@ -1146,8 +1151,9 @@ write.csv(res.stage, file.path(ANALYSIS.DIR, "legendplex-baseline-vs-recovered.c
           row.names = FALSE)
 
 fig6$F <- volcano.plot(res.stage, facet = FALSE, n.up = 10, n.down = 10,
-                       xlim = c(-4, 8), xbreaks = c(-4, 0, 4, 8),
-                       ylim = c(NA, 100))
+                       xlim = c(-6, 8), xbreaks = c(-4, 0, 4, 8),
+                       ylim = c(NA, 100)) +
+  ggtitle("Recovery (28-35 DPI) vs. baseline")
 
 
 ## ---- panels D/E: per-analyte trajectories ------------------------------------
@@ -1308,85 +1314,5 @@ finish.up("figS1")
 
 clear.figure()
 
-
-# =============================================================================
-# LEGENDplex - Supplemental Figure S2
-#
-# Each disease stage versus Baseline, using ALL animals 
-# =============================================================================
-
-
-FIG.WIDTH  <- 180   # mm
-FIG.HEIGHT <- 75    # mm
-
-CONTRASTS    <- c("Early - Baseline", "Middle - Baseline", "Late - Baseline")
-N.LABEL.UP   <- 10  # analytes labelled per facet
-N.LABEL.DOWN <- 0   # set to e.g. 5 to also label downregulated analytes
-
-# Facet labels
-labels.stage <- c(Baseline  = "Baseline",
-                  Early     = "3-4 DPI",
-                  Middle    = "7 DPI",
-                  Late      = "10-21 DPI",
-                  Recovered = "28-35 DPI")
-
-
-## ---- data --------------------------------------------------------------------
-lp   <- load.legendplex()
-meta <- lp$meta
-cmat <- lp$mat
-report.cohort(meta)
-lmat <- log2.safe(cmat)
-
-
-## ---- differential expression: every stage vs Baseline ------------------------
-m <- meta %>% filter(!is.na(Stage)) %>% as.data.frame()
-rownames(m) <- m$Sample.ID
-dropped <- nrow(meta) - nrow(m)
-if (dropped)
-  message("Note: ", dropped, " sample(s) at unstaged DPI excluded from the model.")
-
-m$Stage <- droplevels(m$Stage)
-message("Samples per stage: ",
-        paste(names(table(m$Stage)), table(m$Stage), sep = "=", collapse = ", "))
-
-model <- model.matrix(~ 0 + Stage, data = m)
-colnames(model) <- levels(m$Stage)
-
-# Keep only contrasts whose terms survived droplevels
-want <- CONTRASTS[vapply(CONTRASTS, function(cc)
-  all(trimws(strsplit(cc, "-", fixed = TRUE)[[1]]) %in% colnames(model)),
-  logical(1))]
-if (!length(want))
-  stop("None of the requested contrasts are available. Stages present: ",
-       paste(colnames(model), collapse = ", "), call. = FALSE)
-if (length(want) < length(CONTRASTS))
-  message("Note: skipping unavailable contrast(s): ",
-          paste(setdiff(CONTRASTS, want), collapse = "; "))
-
-contrs <- limma::makeContrasts(contrasts = want, levels = colnames(model))
-fit <- lmat[, rownames(m), drop = FALSE] %>%
-  run.de.conc(model, contrs, block = m$Animal.ID)
-
-res.all <- colnames(contrs) %>%
-  lapply(format.results, ebayes.output = fit) %>%
-  do.call(rbind, .) %>%
-  mutate(Stage = factor(Stage, levels = names(cols.stage)))
-
-write.csv(res.all, file.path(ANALYSIS.DIR, "legendplex-allanimals-stage.csv"),
-          row.names = FALSE)
-
-
-## ---- volcano -----------------------------------------------------------------
-figS2 <- volcano.plot(res.all, facet = TRUE,
-                      n.up = N.LABEL.UP, n.down = N.LABEL.DOWN,
-                      xlim = c(-4, 8), xbreaks = c(-4, 0, 4, 8),
-                      ylim = c(NA, 32), labels.stage = labels.stage) +
-  theme(plot.margin = margin(6, 6, 4, 6))
-
-save.figure(figS2, "FigureS2", FIG.WIDTH, FIG.HEIGHT)
-finish.up("figS2")
-
-clear.figure()
 
 message("\nAll figures written to: ", normalizePath(file.path(getwd(), FIG.DIR)))
